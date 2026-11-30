@@ -14,10 +14,19 @@ use Doctrine\ORM\ORMSetup;
 final class DoctrineSetup
 {
     private static ?EntityManagerInterface $entityManager = null;
+    private static ?Connection $otherConnection = null;
 
     public static function createConnection(): Connection
     {
         return self::createEntityManager()->getConnection();
+    }
+
+    /**
+     * A second connection, standing in for one that belongs to a non-default entity manager.
+     */
+    public static function createOtherConnection(): Connection
+    {
+        return self::$otherConnection ??= DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
     }
 
     public static function createEntityManager(): EntityManagerInterface

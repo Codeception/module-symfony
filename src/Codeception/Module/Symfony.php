@@ -57,6 +57,7 @@ use function extension_loaded;
 use function file_exists;
 use function glob;
 use function implode;
+use function in_array;
 use function ini_get;
 use function ini_set;
 use function is_object;
@@ -283,7 +284,7 @@ class Symfony extends Framework implements DoctrineProvider, PartedModule
      * uses for the request in flight. After a reboot a persisted EntityManager
      * would keep an immutable ListenersInvoker bound to the old container,
      * splitting the identity map (and the security context lazy entity
-     * listeners see) from the application's. Only the DBAL connection is kept
+     * listeners see) from the application's. Only its DBAL connection is kept
      * persistent: that preserves the open test transaction across reboots while
      * the freshly rebuilt EntityManager runs on top of it.
      *
@@ -299,17 +300,18 @@ class Symfony extends Framework implements DoctrineProvider, PartedModule
         /** @var non-empty-string $emService */
         $emService = $this->config['em_service'];
 
-        if (!isset($this->permanentServices['doctrine.dbal.default_connection'])) {
-            $container = $this->_getContainer();
-            if ($container->has('doctrine.dbal.default_connection')) {
-                $this->persistPermanentService('doctrine.dbal.default_connection');
-            }
-        }
-
         $em = $this->resolveEntityManager($emService);
 
         if (!$em->isOpen() && $this->resetManagerThroughRegistry(null)) {
             $em = $this->resolveEntityManager($emService);
+        }
+
+        $connection = $em->getConnection();
+        if (!in_array($connection, $this->permanentServices, true)) {
+            $connectionId = $this->resolveConnectionServiceId($connection);
+            if ($connectionId !== null && !isset($this->permanentServices[$connectionId])) {
+                $this->persistPermanentService($connectionId);
+            }
         }
 
         return $em;

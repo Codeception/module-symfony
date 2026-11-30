@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Codeception\Lib\Connector;
 
 use InvalidArgumentException;
+use ReflectionProperty;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelBrowser;
@@ -13,7 +15,12 @@ use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Component\HttpKernel\Profiler\Profiler;
 
+use function array_filter;
+use function array_key_exists;
 use function function_exists;
+use function in_array;
+use function is_array;
+use function property_exists;
 
 /**
  * @property KernelInterface $kernel
@@ -67,23 +74,59 @@ class Symfony extends HttpKernelBrowser
         $this->getProfiler()?->enable();
     }
 
+    /**
+     * Shuts the kernel down without resetting the persistent services.
+     *
+     * The persistent services are detached from the old container first, so neither
+     * the container reset (`kernel.reset` tags, e.g. DBAL connections on Symfony 8.2+)
+     * nor bundle shutdown hooks (e.g. DoctrineBundle closing connections) reach them.
+     *
+     * Before Symfony 8.2, DoctrineBundle::shutdown() closes every connection listed in
+     * the `doctrine.connections` parameter. Hiding it during shutdown also keeps open
+     * the connections that are not persisted themselves but are held by persisted
+     * services (e.g. an EntityManager).
+     */
     protected function ensureKernelShutdown(): void
     {
         $this->kernel->boot();
 
-        $kernel = $this->kernel;
-        (function () use ($kernel): void {
-            if (!property_exists($this, 'parameters') || !is_array($this->parameters)) {
-                $kernel->shutdown();
-                return;
+        $container = $this->kernel->getContainer();
+        if (!$container instanceof Container) {
+            $this->kernel->shutdown();
+            return;
+        }
+
+        foreach (['services', 'privates'] as $property) {
+            $reflection = new ReflectionProperty(Container::class, $property);
+            $registered = $reflection->getValue($container);
+            if (is_array($registered)) {
+                $reflection->setValue($container, array_filter(
+                    $registered,
+                    fn(mixed $service): bool => !in_array($service, $this->persistentServices, true)
+                ));
             }
-            $connections = $this->parameters['doctrine.connections'] ?? null;
-            unset($this->parameters['doctrine.connections']);
-            $kernel->shutdown();
-            if ($connections !== null) {
-                $this->parameters['doctrine.connections'] = $connections;
+        }
+
+        // declared by the compiled container class, not by Container itself
+        $parameters = property_exists($container, 'parameters') ? new ReflectionProperty($container, 'parameters') : null;
+        $registered = $parameters?->getValue($container);
+        if ($parameters === null || !is_array($registered) || !array_key_exists('doctrine.connections', $registered)) {
+            $this->kernel->shutdown();
+            return;
+        }
+
+        $connections = $registered['doctrine.connections'];
+        unset($registered['doctrine.connections']);
+        $parameters->setValue($container, $registered);
+        try {
+            $this->kernel->shutdown();
+        } finally {
+            $restored = $parameters->getValue($container);
+            if (is_array($restored)) {
+                $restored['doctrine.connections'] = $connections;
+                $parameters->setValue($container, $restored);
             }
-        })->call($kernel->getContainer());
+        }
     }
 
     private function resolveContainer(): ContainerInterface
