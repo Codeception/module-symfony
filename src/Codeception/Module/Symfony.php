@@ -10,6 +10,7 @@ use Codeception\Lib\Connector\Symfony as SymfonyConnector;
 use Codeception\Lib\Framework;
 use Codeception\Lib\Interfaces\DoctrineProvider;
 use Codeception\Lib\Interfaces\PartedModule;
+use Codeception\Module\Doctrine as DoctrineModule;
 use Codeception\Module\Symfony\BrowserAssertionsTrait;
 use Codeception\Module\Symfony\CacheTrait;
 use Codeception\Module\Symfony\ConsoleAssertionsTrait;
@@ -62,6 +63,7 @@ use function ini_get;
 use function ini_set;
 use function is_object;
 use function is_scalar;
+use function is_string;
 use function is_subclass_of;
 use function sprintf;
 
@@ -245,6 +247,11 @@ class Symfony extends Framework implements DoctrineProvider, PartedModule
             $this->persistentServices,
             $this->config['rebootable_client']
         );
+
+        // Hooked in only once the client is assigned: a connection persisted while
+        // refreshing has to reach this client, not the one of the previous test.
+        $this->client->onReboot = $this->refreshDoctrineModuleEntityManagers(...);
+        $this->refreshDoctrineModuleEntityManagers();
     }
 
     /**
@@ -315,6 +322,31 @@ class Symfony extends Framework implements DoctrineProvider, PartedModule
         }
 
         return $em;
+    }
+
+    /**
+     * Hands the EntityManager of the freshly booted container to every Doctrine
+     * module that depends on this module.
+     *
+     * The Doctrine module fetches its EntityManager once and keeps it. A kernel
+     * reboot empties the container it came from, so its repositories and lazy
+     * listeners would be rebuilt there on a new DBAL connection outside the
+     * test transaction.
+     *
+     * @see https://github.com/Codeception/module-symfony/issues/252
+     */
+    private function refreshDoctrineModuleEntityManagers(): void
+    {
+        foreach ($this->getModules() as $module) {
+            if (!$module instanceof DoctrineModule || !$module->em instanceof EntityManagerInterface) {
+                continue;
+            }
+
+            $depends = $module->_getConfig('depends');
+            if (is_string($depends) && $this->hasModule($depends) && $this->getModule($depends) === $this) {
+                $module->em = $this->_getEntityManager();
+            }
+        }
     }
 
     protected function getClient(): SymfonyConnector

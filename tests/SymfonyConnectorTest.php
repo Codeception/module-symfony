@@ -31,4 +31,16 @@ final class SymfonyConnectorTest extends CodeceptTestCase
             $this->assertGreaterThan(0, $unpersisted->resets);
         }
     }
+
+    public function testOnRebootIsCalledAfterEveryReboot(): void
+    {
+        $calls = 0;
+        $connector = new SymfonyConnector($this->kernel, [], true, function () use (&$calls): void {
+            ++$calls;
+        });
+        $this->assertSame(1, $calls);
+
+        $connector->rebootKernel();
+        $this->assertSame(2, $calls);
+    }
 }

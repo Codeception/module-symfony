@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Codeception\Lib\Connector;
 
+use Closure;
 use InvalidArgumentException;
 use ReflectionProperty;
 use Symfony\Component\DependencyInjection\Container;
@@ -34,7 +35,9 @@ class Symfony extends HttpKernelBrowser
         HttpKernelInterface $kernel,
         /** @var array<non-empty-string, object> */
         public array $persistentServices = [],
-        private bool $reboot = true
+        private bool $reboot = true,
+        /** Called after every kernel reboot. */
+        public ?Closure $onReboot = null,
     ) {
         parent::__construct($kernel);
         $this->followRedirects();
@@ -72,6 +75,10 @@ class Symfony extends HttpKernelBrowser
         $this->injectPersistentServices();
 
         $this->getProfiler()?->enable();
+
+        if ($this->onReboot !== null) {
+            ($this->onReboot)();
+        }
     }
 
     /**
