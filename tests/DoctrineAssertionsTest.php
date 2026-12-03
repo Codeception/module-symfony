@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Codeception\Module\Symfony\DoctrineAssertionsTrait;
+use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\AssertionFailedError;
 use Tests\App\Doctrine\TestManagerRegistry;
 use Tests\App\Entity\User;
@@ -47,6 +48,18 @@ final class DoctrineAssertionsTest extends CodeceptTestCase
         $this->assertInstanceOf(UserRepository::class, $this->grabRepository(UserRepository::class));
         $this->assertInstanceOf(UserRepository::class, $this->grabRepository($this->grabRepository(User::class)->findOneBy(['email' => 'john_doe@gmail.com'])));
         $this->assertInstanceOf(UserRepository::class, $this->grabRepository(UserRepositoryInterface::class));
+    }
+
+    public function testResolveConnectionServiceId(): void
+    {
+        $this->assertSame(
+            'doctrine.dbal.default_connection',
+            $this->resolveConnectionServiceId($this->_getEntityManager()->getConnection())
+        );
+
+        /** @var Connection $otherConnection */
+        $otherConnection = $this->grabService('doctrine.dbal.other_connection');
+        $this->assertSame('doctrine.dbal.other_connection', $this->resolveConnectionServiceId($otherConnection));
     }
 
     public function testSeeNumQueriesIsLessThan(): void

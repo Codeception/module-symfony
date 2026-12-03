@@ -22,7 +22,7 @@ final class TestManagerRegistry extends AbstractManagerRegistry
     {
         parent::__construct(
             'ORM',
-            ['default' => 'doctrine.dbal.default_connection'],
+            ['default' => 'doctrine.dbal.default_connection', 'other' => 'doctrine.dbal.other_connection'],
             ['default' => 'doctrine.orm.entity_manager'],
             'default',
             'default',
@@ -34,6 +34,10 @@ final class TestManagerRegistry extends AbstractManagerRegistry
     {
         if ($name === 'doctrine.dbal.default_connection') {
             return DoctrineSetup::createConnection();
+        }
+
+        if ($name === 'doctrine.dbal.other_connection') {
+            return DoctrineSetup::createOtherConnection();
         }
 
         return DoctrineSetup::createEntityManager();

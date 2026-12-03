@@ -33,6 +33,7 @@ use Tests\App\Repository\UserRepository;
 use Tests\App\Repository\UserRepositoryInterface;
 use Tests\App\Security\TestUserProvider;
 use Tests\App\Security\UserVoter;
+use Tests\App\Service\ResettableService;
 use Twig\Extension\ProfilerExtension;
 use Twig\Profiler\Profile;
 
@@ -54,6 +55,8 @@ return static function (ContainerConfigurator $container): void {
     $services->alias('doctrine.orm.default_entity_manager', 'doctrine.orm.entity_manager')->public();
     $services->set('doctrine.dbal.default_connection', Connection::class)
         ->factory([DoctrineSetup::class, 'createConnection']);
+    $services->set('doctrine.dbal.other_connection', Connection::class)
+        ->factory([DoctrineSetup::class, 'createOtherConnection']);
     $services->set('doctrine', TestManagerRegistry::class);
 
     $services->set(UserRepository::class)
@@ -66,6 +69,9 @@ return static function (ContainerConfigurator $container): void {
         ->tag('security.user_provider');
 
     $services->set(UserVoter::class);
+
+    $services->set(ResettableService::class);
+    $services->set('app.unpersisted_resettable', ResettableService::class);
 
     $services->alias('security.password_hasher', 'security.user_password_hasher')->public();
 
