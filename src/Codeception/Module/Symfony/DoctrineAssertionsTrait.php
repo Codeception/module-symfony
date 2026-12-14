@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Codeception\Module\Symfony;
 
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use Doctrine\ORM\Tools\SchemaValidator;
+use Doctrine\Persistence\ConnectionRegistry;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Assert;
 use Symfony\Bridge\Doctrine\DataCollector\DoctrineDataCollector;
@@ -345,6 +347,29 @@ trait DoctrineAssertionsTrait
         }
 
         return true;
+    }
+
+    /**
+     * Returns the id of the service the given DBAL connection was built from.
+     *
+     * The registry's connection names are searched first, so connections other than the
+     * default one (e.g. of a non-default `em_service`) are found as well. Falls back to
+     * `doctrine.dbal.default_connection` when the app has no registry or no name matches.
+     *
+     * @return non-empty-string|null
+     */
+    private function resolveConnectionServiceId(Connection $connection): ?string
+    {
+        $registry = interface_exists(ConnectionRegistry::class) ? $this->getService('doctrine') : null;
+        if ($registry instanceof ConnectionRegistry) {
+            foreach ($registry->getConnectionNames() as $name => $serviceId) {
+                if ($serviceId !== '' && $registry->getConnection($name) === $connection) {
+                    return $serviceId;
+                }
+            }
+        }
+
+        return $this->getService('doctrine.dbal.default_connection') !== null ? 'doctrine.dbal.default_connection' : null;
     }
 
     /**

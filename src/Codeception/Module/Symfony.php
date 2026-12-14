@@ -10,6 +10,7 @@ use Codeception\Lib\Connector\Symfony as SymfonyConnector;
 use Codeception\Lib\Framework;
 use Codeception\Lib\Interfaces\DoctrineProvider;
 use Codeception\Lib\Interfaces\PartedModule;
+use Codeception\Module\Doctrine as DoctrineModule;
 use Codeception\Module\Symfony\BrowserAssertionsTrait;
 use Codeception\Module\Symfony\CacheTrait;
 use Codeception\Module\Symfony\ConsoleAssertionsTrait;
@@ -57,10 +58,12 @@ use function extension_loaded;
 use function file_exists;
 use function glob;
 use function implode;
+use function in_array;
 use function ini_get;
 use function ini_set;
 use function is_object;
 use function is_scalar;
+use function is_string;
 use function is_subclass_of;
 use function sprintf;
 
@@ -244,6 +247,11 @@ class Symfony extends Framework implements DoctrineProvider, PartedModule
             $this->persistentServices,
             $this->config['rebootable_client']
         );
+
+        // Hooked in only once the client is assigned: a connection persisted while
+        // refreshing has to reach this client, not the one of the previous test.
+        $this->client->onReboot = $this->refreshDoctrineModuleEntityManagers(...);
+        $this->refreshDoctrineModuleEntityManagers();
     }
 
     /**
@@ -283,7 +291,7 @@ class Symfony extends Framework implements DoctrineProvider, PartedModule
      * uses for the request in flight. After a reboot a persisted EntityManager
      * would keep an immutable ListenersInvoker bound to the old container,
      * splitting the identity map (and the security context lazy entity
-     * listeners see) from the application's. Only the DBAL connection is kept
+     * listeners see) from the application's. Only its DBAL connection is kept
      * persistent: that preserves the open test transaction across reboots while
      * the freshly rebuilt EntityManager runs on top of it.
      *
@@ -299,20 +307,46 @@ class Symfony extends Framework implements DoctrineProvider, PartedModule
         /** @var non-empty-string $emService */
         $emService = $this->config['em_service'];
 
-        if (!isset($this->permanentServices['doctrine.dbal.default_connection'])) {
-            $container = $this->_getContainer();
-            if ($container->has('doctrine.dbal.default_connection')) {
-                $this->persistPermanentService('doctrine.dbal.default_connection');
-            }
-        }
-
         $em = $this->resolveEntityManager($emService);
 
         if (!$em->isOpen() && $this->resetManagerThroughRegistry(null)) {
             $em = $this->resolveEntityManager($emService);
         }
 
+        $connection = $em->getConnection();
+        if (!in_array($connection, $this->permanentServices, true)) {
+            $connectionId = $this->resolveConnectionServiceId($connection);
+            if ($connectionId !== null && !isset($this->permanentServices[$connectionId])) {
+                $this->persistPermanentService($connectionId);
+            }
+        }
+
         return $em;
+    }
+
+    /**
+     * Hands the EntityManager of the freshly booted container to every Doctrine
+     * module that depends on this module.
+     *
+     * The Doctrine module fetches its EntityManager once and keeps it. A kernel
+     * reboot empties the container it came from, so its repositories and lazy
+     * listeners would be rebuilt there on a new DBAL connection outside the
+     * test transaction.
+     *
+     * @see https://github.com/Codeception/module-symfony/issues/252
+     */
+    private function refreshDoctrineModuleEntityManagers(): void
+    {
+        foreach ($this->getModules() as $module) {
+            if (!$module instanceof DoctrineModule || !$module->em instanceof EntityManagerInterface) {
+                continue;
+            }
+
+            $depends = $module->_getConfig('depends');
+            if (is_string($depends) && $this->hasModule($depends) && $this->getModule($depends) === $this) {
+                $module->em = $this->_getEntityManager();
+            }
+        }
     }
 
     protected function getClient(): SymfonyConnector
